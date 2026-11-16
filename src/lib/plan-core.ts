@@ -119,24 +119,32 @@ export async function generateJson(instructions: string, schema: Record<string, 
     return extractText(res.output);
   }
 
-  const apiKey = process.env["OPENAI_API_KEY"];
+  // Self-hosted fallback (e.g. Vercel): Groq's free tier. Groq has no strict
+  // json_schema mode, so the schema is described in the prompt and the reply
+  // is constrained to a single JSON object via response_format.
+  const apiKey = process.env["GROQ_API_KEY"];
   if (!apiKey) {
     throw new Error(
-      "No AI key configured on this server. Add OPENAI_API_KEY in your hosting environment (Vercel → Project → Settings → Environment Variables) and redeploy, or publish through Lovable where the AI connection is automatic.",
+      "No AI key configured on this server. Add GROQ_API_KEY in your hosting environment (Vercel → Project → Settings → Environment Variables) and redeploy, or publish through Lovable where the AI connection is automatic. Get a free key at console.groq.com.",
     );
   }
-  const r = await fetch("https://api.openai.com/v1/responses", {
+  const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
-      model: "gpt-4.1",
-      instructions,
-      input,
-      text: { format: { type: "json_schema", name, strict: true, schema } },
+      model: "llama-3.3-70b-versatile",
+      messages: [
+        {
+          role: "system",
+          content: `${instructions}\n\nReply with a single JSON object matching this JSON schema, and nothing else:\n${JSON.stringify(schema)}`,
+        },
+        { role: "user", content: input },
+      ],
+      response_format: { type: "json_object" },
     }),
   });
-  if (!r.ok) throw new Error(`OpenAI request failed (${r.status}): ${(await r.text()).slice(0, 300)}`);
-  const text = extractText((await r.json()).output);
+  if (!r.ok) throw new Error(`Groq request failed (${r.status}): ${(await r.text()).slice(0, 300)}`);
+  const text = ((await r.json()) as { choices?: { message?: { content?: string } }[] }).choices?.[0]?.message?.content ?? "";
   if (!text) throw new Error("The AI returned an empty plan. Please try again.");
   return text;
 }
